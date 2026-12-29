@@ -15,7 +15,7 @@ import {setSupabaseAuthBridge} from '../lib/supabase';
 const CLERK_PUBLISHABLE_KEY =
   (import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined)?.trim() || '';
 
-export const isClerkConfigured = Boolean(CLERK_PUBLISHABLE_KEY);
+export const isClerkConfigured = /^pk_(test|live)_/.test(CLERK_PUBLISHABLE_KEY);
 
 interface AuthContextValue {
   user: AppUser | null;

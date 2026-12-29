@@ -1,15 +1,14 @@
-import 'dotenv/config';
 import express, {type Request, type Response} from 'express';
 import fs from 'fs';
 import http from 'http';
 import path from 'path';
 import {fileURLToPath} from 'url';
-import {mapOsmElementToCafe, type OverpassElement} from './server/osmHelpers';
+import {mapOsmElementToCafe, type OverpassElement} from './server/osmHelpers.js';
 import {
   findSameOriginMenuLink,
   stripHtmlToReadableText,
   validatePublicHttpUrl,
-} from './server/urlHelpers';
+} from './server/urlHelpers.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2900,6 +2899,9 @@ out center 80;
 }
 
 async function startServer(): Promise<void> {
+  await import('dotenv/config');
+  const currentFilename = fileURLToPath(import.meta.url);
+  const currentDirname = path.dirname(currentFilename);
   const app = createApiApp();
   const httpServer = http.createServer(app);
 
@@ -2916,7 +2918,7 @@ async function startServer(): Promise<void> {
     });
     app.use(vite.middlewares);
   } else {
-    const distDir = path.resolve(__dirname, 'dist');
+    const distDir = path.resolve(currentDirname, 'dist');
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir));
       app.get('*', (_req: Request, res: Response) => {

@@ -4,7 +4,8 @@ import type {AppUser} from './authTypes';
 const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() || '';
 const supabaseAnonKey = (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() || '';
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+const isValidSupabaseUrl = /^https?:\/\/.+/i.test(supabaseUrl);
+export const isSupabaseConfigured = Boolean(isValidSupabaseUrl && supabaseAnonKey);
 
 let clerkTokenGetter: (() => Promise<string | null>) | null = null;
 let currentAppUser: AppUser | null = null;
@@ -23,18 +24,28 @@ export function getCurrentAppUser(): AppUser | null {
 
 function createSupabaseClient(): SupabaseClient | null {
   if (!isSupabaseConfigured) {
+    if (supabaseUrl || supabaseAnonKey) {
+      console.error(
+        'Invalid Supabase configuration: VITE_SUPABASE_URL must start with https:// (do not paste the variable name as its value).',
+      );
+    }
     return null;
   }
-  return createClient(supabaseUrl, supabaseAnonKey, {
-    accessToken: async () => {
-      if (!clerkTokenGetter) return null;
-      try {
-        return await clerkTokenGetter();
-      } catch {
-        return null;
-      }
-    },
-  });
+  try {
+    return createClient(supabaseUrl, supabaseAnonKey, {
+      accessToken: async () => {
+        if (!clerkTokenGetter) return null;
+        try {
+          return await clerkTokenGetter();
+        } catch {
+          return null;
+        }
+      },
+    });
+  } catch (err) {
+    console.error('Failed to initialize Supabase client:', err);
+    return null;
+  }
 }
 
 export const supabase: SupabaseClient | null = createSupabaseClient();

@@ -1,0 +1,94 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-paper: #F6EFE5;
+  --color-card: #FCF8F2;
+  --color-latte: #EFE3D2;
+  --color-pill: #F7F1E7;
+  --color-pill-border: #E2D4C4;
+  --color-espresso: #2E1E14;
+  --color-muted: #7A6555;
+  --color-terracotta: #A85538;
+  --color-terracotta-dark: #8F442B;
+  --color-sage: #4F6F52;
+  --color-line: #DFCCB8;
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@layer base {
+  html:not(.on-landing),
+  html:not(.on-landing) body {
+    font-family: var(--font-sans);
+    background-color: #F6EFE5;
+    color: #2E1E14;
+    background-image:
+      radial-gradient(circle at 18% 12%, rgba(255, 251, 245, 0.52) 0%, transparent 48%),
+      radial-gradient(circle at 86% 78%, rgba(226, 207, 182, 0.34) 0%, transparent 52%),
+      url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.048'/%3E%3C/svg%3E");
+  }
+
+  html:not(.on-landing).dark,
+  html:not(.on-landing).dark body {
+    background-color: #1E1510;
+    color: #F2E9DB;
+    color-scheme: dark;
+    background-image:
+      radial-gradient(circle at 18% 12%, rgba(200, 109, 77, 0.08) 0%, transparent 48%),
+      radial-gradient(circle at 86% 78%, rgba(43, 30, 23, 0.65) 0%, transparent 52%),
+      url("data:image/svg+xml,%3Csvg viewBox='0 0 220 220' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+  }
+
+  html:not(.on-landing) h1,
+  html:not(.on-landing) h2,
+  html:not(.on-landing) h3,
+  html:not(.on-landing) .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  html:not(.on-landing) button,
+  html:not(.on-landing) a,
+  html:not(.on-landing) input,
+  html:not(.on-landing) select,
+  html:not(.on-landing) textarea {
+    &:focus-visible {
+      outline: 2px solid #A85538;
+      outline-offset: 2px;
+    }
+  }
+
+  html:not(.on-landing).dark button,
+  html:not(.on-landing).dark a,
+  html:not(.on-landing).dark input,
+  html:not(.on-landing).dark select,
+  html:not(.on-landing).dark textarea {
+    &:focus-visible {
+      outline-color: #C86D4D;
+    }
+  }
+}
+
+.cafe-card-shadow,
+.journal-card-shadow {
+  box-shadow: 0 6px 22px rgba(51, 33, 24, 0.07);
+}
+
+html.dark .cafe-card-shadow,
+html.dark .journal-card-shadow {
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.38);
+}
+
+.journal-card-shadow-hover {
+  box-shadow: 0 10px 28px rgba(51, 33, 24, 0.11);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

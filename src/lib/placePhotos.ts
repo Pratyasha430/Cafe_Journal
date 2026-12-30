@@ -1,4 +1,5 @@
 import {isAbortError, isTransientHttpStatus, retryWithBackoff} from './asyncBatch';
+import {saveCafeIntel} from './cafeIntel';
 import type {CafeReview, PhotoCredit} from './types';
 
 export interface ServerPlacePhoto {
@@ -609,6 +610,24 @@ export async function fetchServerPlacePhotos(
           if (data.meta && typeof data.meta === 'object') {
             fetchedMeta = data.meta;
             photoMetaCache.set(placeId, data.meta);
+            if (
+              (Array.isArray(data.meta.weekdayDescriptions) && data.meta.weekdayDescriptions.length > 0) ||
+              (Array.isArray(data.meta.reviews) && data.meta.reviews.length > 0) ||
+              (typeof data.meta.rating === 'number' && data.meta.rating > 0)
+            ) {
+              void saveCafeIntel({
+                placeId,
+                cafeName: context?.name,
+                weekdayDescriptions: data.meta.weekdayDescriptions,
+                rating: data.meta.rating,
+                userRatingCount: data.meta.userRatingCount,
+                reviews: data.meta.reviews,
+                sourceLabel:
+                  Array.isArray(data.meta.reviews) && data.meta.reviews.length > 0
+                    ? 'zomato'
+                    : 'swiggy',
+              });
+            }
           }
           return Array.isArray(data.photos)
             ? data.photos.filter(

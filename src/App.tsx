@@ -60,6 +60,7 @@ import {
   pickBestValuePlaceId,
 } from './lib/dishPrices';
 import {isOfflineFirestoreError, isQuotaExceededError} from './lib/supabase';
+import {computeIsOpenNowFromWeekdays, fetchCafeIntelBatch} from './lib/cafeIntel';
 import {openLandingLogin} from './lib/landingAuth';
 import {
   getTimeOfDayGreeting,
@@ -513,6 +514,32 @@ function CafeFinderWorkspace() {
             .catch(() => {
               // Ignore owner cover fetch errors so Places results stay usable
             });
+          void fetchCafeIntelBatch(results.map((c) => c.id))
+            .then((intelMap) => {
+              if (Object.keys(intelMap).length === 0) return;
+              setCafes((prev) =>
+                prev.map((c) => {
+                  const intel = intelMap[c.id];
+                  if (!intel) return c;
+                  const nextWeekdays =
+                    c.weekdayDescriptions.length > 0 ? c.weekdayDescriptions : intel.weekdayDescriptions;
+                  const liveOpen =
+                    nextWeekdays.length > 0 ? computeIsOpenNowFromWeekdays(nextWeekdays) : null;
+                  return {
+                    ...c,
+                    weekdayDescriptions: nextWeekdays,
+                    isOpenNow: c.isOpenNow ?? liveOpen,
+                    rating: c.rating ?? intel.rating,
+                    userRatingCount: Math.max(c.userRatingCount ?? 0, intel.userRatingCount),
+                    reviews:
+                      c.reviews && c.reviews.length > 0 ? c.reviews : intel.reviews,
+                  };
+                }),
+              );
+            })
+            .catch(() => {
+              // Optional Supabase intel cache should never block search results
+            });
         }
         return results;
       } catch (err) {
@@ -608,6 +635,34 @@ function CafeFinderWorkspace() {
           })
           .catch(() => {
             // Ignore optional community price log errors
+          });
+
+        void fetchCafeIntelBatch(ids)
+          .then((intelMap) => {
+            if (signal?.aborted || Object.keys(intelMap).length === 0) return;
+            const applyIntel = (list: LiveCafe[]) =>
+              list.map((c) => {
+                const intel = intelMap[c.id];
+                if (!intel) return c;
+                const nextWeekdays =
+                  c.weekdayDescriptions.length > 0 ? c.weekdayDescriptions : intel.weekdayDescriptions;
+                const liveOpen =
+                  nextWeekdays.length > 0 ? computeIsOpenNowFromWeekdays(nextWeekdays) : null;
+                return {
+                  ...c,
+                  weekdayDescriptions: nextWeekdays,
+                  isOpenNow: c.isOpenNow ?? liveOpen,
+                  rating: c.rating ?? intel.rating,
+                  userRatingCount: Math.max(c.userRatingCount ?? 0, intel.userRatingCount),
+                  reviews:
+                    c.reviews && c.reviews.length > 0 ? c.reviews : intel.reviews,
+                };
+              });
+            setCravingResults((prev) => applyIntel(prev));
+            setCafes((prev) => applyIntel(prev));
+          })
+          .catch(() => {
+            // Ignore optional cached cafe intel errors
           });
 
         if (placesLib) {
@@ -3406,6 +3461,16 @@ function CafeFinderWorkspace() {
         onRetryMenu={handleRetryMenu}
         onRetryDetails={(id) => void handleRetryDetails(id)}
         onOwnerDataUpdated={handleOwnerDataUpdated}
+        onCafeHoursUpdated={(placeId, weekdayDescriptions, isOpenNow) => {
+          const patch = (list: LiveCafe[]) =>
+            list.map((c) =>
+              c.id === placeId
+                ? {...c, weekdayDescriptions, isOpenNow}
+                : c,
+            );
+          setCafes((prev) => patch(prev));
+          setCravingResults((prev) => patch(prev));
+        }}
         onSaveFavourite={handleSaveFavouriteNotes}
         onRemoveFavourite={handleRemoveFavourite}
         onShareToast={showShareToast}

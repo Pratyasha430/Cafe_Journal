@@ -226,3 +226,70 @@ create policy "cafe_media_auth_delete" on storage.objects for delete
     and (storage.foldername(name))[1] = 'cafes'
     and (storage.foldername(name))[2] = public.requesting_user_id()
   );
+
+-- Cached cafe opening hours, ratings, and real reviews synced from local Zomato/Swiggy/OSM runs & user edits
+create table if not exists public.cafe_intel_cache (
+  place_id text primary key,
+  cafe_name text not null default '',
+  weekday_descriptions jsonb not null default '[]'::jsonb,
+  rating numeric(2,1) check (rating is null or (rating >= 0 and rating <= 5)),
+  user_rating_count integer not null default 0 check (user_rating_count >= 0),
+  reviews jsonb not null default '[]'::jsonb,
+  source_label text not null default '',
+  updated_by_uid text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- Real customer reviews written directly by Cafe Journal users
+create table if not exists public.cafe_user_reviews (
+  review_id text primary key,
+  place_id text not null,
+  user_id text not null,
+  author_name text not null check (char_length(author_name) between 1 and 80),
+  rating integer not null check (rating between 1 and 5),
+  text text not null check (char_length(text) between 2 and 1000),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists idx_cafe_user_reviews_place_id
+  on public.cafe_user_reviews (place_id, created_at desc);
+
+alter table public.cafe_intel_cache enable row level security;
+alter table public.cafe_user_reviews enable row level security;
+
+drop policy if exists "cafe_intel_cache_select_public" on public.cafe_intel_cache;
+create policy "cafe_intel_cache_select_public"
+  on public.cafe_intel_cache for select using (true);
+drop policy if exists "cafe_intel_cache_insert_auth" on public.cafe_intel_cache;
+create policy "cafe_intel_cache_insert_auth"
+  on public.cafe_intel_cache for insert
+  with check (
+    public.requesting_user_id() is not null
+    and updated_by_uid = public.requesting_user_id()
+  );
+drop policy if exists "cafe_intel_cache_update_auth" on public.cafe_intel_cache;
+create policy "cafe_intel_cache_update_auth"
+  on public.cafe_intel_cache for update
+  using (public.requesting_user_id() is not null)
+  with check (updated_by_uid = public.requesting_user_id());
+
+drop policy if exists "cafe_user_reviews_select_public" on public.cafe_user_reviews;
+create policy "cafe_user_reviews_select_public"
+  on public.cafe_user_reviews for select using (true);
+drop policy if exists "cafe_user_reviews_insert_owner" on public.cafe_user_reviews;
+create policy "cafe_user_reviews_insert_owner"
+  on public.cafe_user_reviews for insert
+  with check (
+    public.requesting_user_id() is not null
+    and user_id = public.requesting_user_id()
+  );
+drop policy if exists "cafe_user_reviews_update_owner" on public.cafe_user_reviews;
+create policy "cafe_user_reviews_update_owner"
+  on public.cafe_user_reviews for update
+  using (user_id = public.requesting_user_id())
+  with check (user_id = public.requesting_user_id());
+drop policy if exists "cafe_user_reviews_delete_owner" on public.cafe_user_reviews;
+create policy "cafe_user_reviews_delete_owner"
+  on public.cafe_user_reviews for delete
+  using (user_id = public.requesting_user_id());

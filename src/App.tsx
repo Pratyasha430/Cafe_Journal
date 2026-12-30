@@ -382,7 +382,8 @@ function CafeFinderWorkspace() {
   }, []);
 
   const applyCachedSnapshot = useCallback((): LiveCafe[] | null => {
-    const snap = loadCachedCafeSnapshot();
+    const offlineNow = typeof navigator !== 'undefined' && !navigator.onLine;
+    const snap = loadCachedCafeSnapshot({allowStale: offlineNow});
     if (!snap || snap.cafes.length === 0) return null;
     const restored = snapshotToLiveCafes(snap);
     setCafes(restored);
@@ -400,6 +401,17 @@ function CafeFinderWorkspace() {
       applyCachedSnapshot();
     }
   }, [isOffline, quotaWarning, hasSearched, searching, cafes.length, applyCachedSnapshot]);
+
+  // Keep offline snapshot fresh after photos, ratings, hours, and reviews finish loading
+  useEffect(() => {
+    if (isOffline || usingCachedCafes || !hasSearched || !searchArea || cafes.length === 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      saveCachedCafeSnapshot(searchArea, cafes);
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [isOffline, usingCachedCafes, hasSearched, searchArea, cafes]);
 
   // Global keyboard shortcuts: / or Ctrl/Cmd+K focuses search; Escape closes overlays
   useEffect(() => {
@@ -3035,7 +3047,7 @@ function CafeFinderWorkspace() {
                           Retry search
                         </button>
                       )}
-                      {loadCachedCafeSnapshot() && (
+                      {loadCachedCafeSnapshot({allowStale: isOffline}) && (
                         <button
                           type="button"
                           onClick={() => applyCachedSnapshot()}

@@ -1,5 +1,6 @@
 import type {
   AmbienceGroupTag,
+  CafeReview,
   FavouriteRecord,
   NoiseLevel,
   PersonalTag,
@@ -545,13 +546,14 @@ const CACHED_CAFES_KEY = 'cafe_finder_cached_cafes_v1';
 const CACHED_FAV_SPOTS_KEY = 'cafe_finder_cached_fav_spots_v1';
 const CACHED_OWNER_COVERS_KEY = 'cafe_finder_cached_owner_covers_v1';
 const USER_FAVS_CACHE_PREFIX = 'cafe_finder_user_favs_v1_';
-const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const SAFE_UID_RE = /^[a-zA-Z0-9_-]{1,128}$/;
 
 /**
  * Strips any URL containing an API key parameter before saving to localStorage.
- * Allows keyless CDN image URLs (googleusercontent, firebasestorage, or /api/place-photo-bytes)
- * so previously viewed cafe images cached by the service worker remain resolvable offline.
+ * Allows keyless CDN image URLs (Swiggy, Zomato, Supabase cafe-media, googleusercontent,
+ * or /api/place-photo-bytes) so previously viewed cafe images cached by the service worker
+ * remain resolvable offline.
  */
 export function sanitizeCacheableImageUrl(url: string | null | undefined): string | null {
   if (typeof url !== 'string') return null;
@@ -560,10 +562,25 @@ export function sanitizeCacheableImageUrl(url: string | null | undefined): strin
   if (/[?&](key|api_key)=/i.test(trimmed)) return null;
   if (
     trimmed.startsWith('/api/place-photo-bytes') ||
+    trimmed.startsWith('https://media-assets.swiggy.com/') ||
+    trimmed.startsWith('https://b.zmtcdn.com/') ||
     trimmed.startsWith('https://lh3.googleusercontent.com/') ||
     trimmed.startsWith('https://firebasestorage.googleapis.com/')
   ) {
     return trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'https:' &&
+      (parsed.hostname.endsWith('.zmtcdn.com') ||
+        (parsed.hostname.endsWith('.supabase.co') &&
+          parsed.pathname.includes('/storage/v1/object/public/cafe-media/')))
+    ) {
+      return trimmed;
+    }
+  } catch {
+    return null;
   }
   return null;
 }
@@ -577,12 +594,15 @@ export interface CachedCafeSummary {
   userRatingCount: number;
   priceLevel: number | null;
   priceLevelLabel: string;
+  priceRangeText?: string;
   isOpenNow: boolean | null;
   weekdayDescriptions: string[];
   businessStatus: string;
   primaryType?: string;
   googleMapsURI: string;
   photoUrl?: string | null;
+  editorialSummary?: string;
+  reviews?: CafeReview[];
 }
 
 export interface CachedCafeSnapshot {
@@ -627,12 +647,15 @@ function toCachedSummary(cafe: {
   userRatingCount: number;
   priceLevel: number | null;
   priceLevelLabel: string;
+  priceRangeText?: string;
   isOpenNow: boolean | null;
   weekdayDescriptions: string[];
   businessStatus: string;
   primaryType?: string;
   googleMapsURI: string;
   photoUrl?: string | null;
+  editorialSummary?: string;
+  reviews?: CafeReview[];
 }): CachedCafeSummary {
   return {
     id: cafe.id,
@@ -643,6 +666,7 @@ function toCachedSummary(cafe: {
     userRatingCount: cafe.userRatingCount,
     priceLevel: cafe.priceLevel,
     priceLevelLabel: cafe.priceLevelLabel,
+    ...(cafe.priceRangeText ? {priceRangeText: cafe.priceRangeText} : {}),
     isOpenNow: cafe.isOpenNow,
     weekdayDescriptions: Array.isArray(cafe.weekdayDescriptions)
       ? cafe.weekdayDescriptions.slice(0, 7)
@@ -651,6 +675,18 @@ function toCachedSummary(cafe: {
     primaryType: cafe.primaryType,
     googleMapsURI: cafe.googleMapsURI,
     photoUrl: sanitizeCacheableImageUrl(cafe.photoUrl),
+    ...(cafe.editorialSummary ? {editorialSummary: cafe.editorialSummary.slice(0, 280)} : {}),
+    ...(Array.isArray(cafe.reviews) && cafe.reviews.length > 0
+      ? {
+          reviews: cafe.reviews.slice(0, 5).map((r) => ({
+            authorName: r.authorName,
+            authorUri: r.authorUri ?? null,
+            rating: r.rating,
+            relativeTime: r.relativeTime,
+            text: (r.text || '').slice(0, 500),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -659,7 +695,7 @@ export function saveCachedCafeSnapshot(
   cafes: CachedCafeSummary[],
 ): void {
   try {
-    const cleanCafes = cafes.slice(0, 30).map((cafe) => toCachedSummary(cafe));
+    const cleanCafes = cafes.slice(0, 40).map((cafe) => toCachedSummary(cafe));
     const payload: CachedCafeSnapshot = {
       savedAt: Date.now(),
       area: {
@@ -676,14 +712,14 @@ export function saveCachedCafeSnapshot(
   }
 }
 
-export function loadCachedCafeSnapshot(): CachedCafeSnapshot | null {
+export function loadCachedCafeSnapshot(options?: {allowStale?: boolean}): CachedCafeSnapshot | null {
   try {
     const raw = window.localStorage.getItem(CACHED_CAFES_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CachedCafeSnapshot>;
     if (
       typeof parsed.savedAt !== 'number' ||
-      Date.now() - parsed.savedAt > CACHE_TTL_MS ||
+      (!options?.allowStale && Date.now() - parsed.savedAt > CACHE_TTL_MS) ||
       !parsed.area ||
       typeof parsed.area.lat !== 'number' ||
       typeof parsed.area.lng !== 'number' ||

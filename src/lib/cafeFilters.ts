@@ -1,3 +1,4 @@
+import {computeIsOpenNowFromWeekdays} from './cafeIntel';
 import {hasPersonalTag} from './moodTags';
 import type {CachedCafeSnapshot} from './storage';
 import type {FavouriteRecord, LiveCafe} from './types';
@@ -93,27 +94,33 @@ export function matchesCozyAesthetic(cafe: LiveCafe, fav?: FavouriteRecord): boo
 }
 
 export function snapshotToLiveCafes(snap: CachedCafeSnapshot): LiveCafe[] {
-  return snap.cafes.map((item) => ({
-    id: item.id,
-    displayName: item.displayName,
-    location: item.location,
-    formattedAddress: item.formattedAddress,
-    rating: item.rating,
-    userRatingCount: item.userRatingCount,
-    priceLevel: item.priceLevel,
-    priceLevelLabel: item.priceLevelLabel,
-    isOpenNow: item.isOpenNow,
-    weekdayDescriptions: item.weekdayDescriptions,
-    businessStatus: item.businessStatus,
-    primaryType: item.primaryType,
-    googleMapsURI: item.googleMapsURI,
-    photoUrl: item.photoUrl ?? null,
-    photoAttribution: null,
-    extrasLoaded: false,
-    detailsLoaded: false,
-    detailsError: '',
-    reviews: [],
-  }));
+  return snap.cafes.map((item) => {
+    const weekdays = Array.isArray(item.weekdayDescriptions) ? item.weekdayDescriptions : [];
+    const liveOpen = weekdays.length > 0 ? computeIsOpenNowFromWeekdays(weekdays) : null;
+    return {
+      id: item.id,
+      displayName: item.displayName,
+      location: item.location,
+      formattedAddress: item.formattedAddress,
+      rating: item.rating,
+      userRatingCount: item.userRatingCount,
+      priceLevel: item.priceLevel,
+      priceLevelLabel: item.priceLevelLabel,
+      ...(item.priceRangeText ? {priceRangeText: item.priceRangeText} : {}),
+      isOpenNow: liveOpen ?? item.isOpenNow,
+      weekdayDescriptions: weekdays,
+      businessStatus: item.businessStatus,
+      primaryType: item.primaryType,
+      googleMapsURI: item.googleMapsURI,
+      photoUrl: item.photoUrl ?? null,
+      photoAttribution: null,
+      ...(item.editorialSummary ? {editorialSummary: item.editorialSummary} : {}),
+      extrasLoaded: false,
+      detailsLoaded: false,
+      detailsError: '',
+      reviews: Array.isArray(item.reviews) ? item.reviews : [],
+    };
+  });
 }
 
 export function getTimeOfDayGreeting(): {

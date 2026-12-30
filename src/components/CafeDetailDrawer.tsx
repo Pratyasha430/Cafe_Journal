@@ -954,9 +954,9 @@ export function CafeDetailDrawer({
   }, [ownerData.menuItems]);
 
   useEffect(() => {
-    if (!cafeId || isOffline) return;
+    if (!cafeId) return;
     let active = true;
-    setLoadingCommunityData(true);
+    setLoadingCommunityData(!isOffline);
     void Promise.all([fetchCafeIntel(cafeId), fetchCafeUserReviews(cafeId)])
       .then(([intel, uReviews]) => {
         if (!active) return;

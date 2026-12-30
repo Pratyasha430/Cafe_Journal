@@ -42,8 +42,74 @@ const MON_FIRST_ORDER = [
   'Sunday',
 ];
 
+const INTEL_STORAGE_KEY = 'cafe_finder_intel_cache_v1';
+const USER_REVIEWS_STORAGE_KEY = 'cafe_finder_user_reviews_v1';
+const MAX_LOCAL_INTEL = 120;
+
 const intelMemoryCache = new Map<string, CafeIntelRecord>();
+const userReviewsMemoryCache = new Map<string, CafeUserReviewRecord[]>();
 const syncedFingerprintByPlaceId = new Map<string, string>();
+let localIntelHydrated = false;
+let localReviewsHydrated = false;
+
+function hydrateLocalIntel(): void {
+  if (localIntelHydrated || typeof window === 'undefined') return;
+  localIntelHydrated = true;
+  try {
+    const raw = window.localStorage.getItem(INTEL_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, CafeIntelRecord>;
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [id, rec] of Object.entries(parsed)) {
+      if (rec && typeof rec.placeId === 'string') {
+        intelMemoryCache.set(id, rec);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function persistLocalIntel(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const entries = Array.from(intelMemoryCache.entries()).slice(-MAX_LOCAL_INTEL);
+    window.localStorage.setItem(INTEL_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+function hydrateLocalUserReviews(): void {
+  if (localReviewsHydrated || typeof window === 'undefined') return;
+  localReviewsHydrated = true;
+  try {
+    const raw = window.localStorage.getItem(USER_REVIEWS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, CafeUserReviewRecord[]>;
+    if (!parsed || typeof parsed !== 'object') return;
+    for (const [id, list] of Object.entries(parsed)) {
+      if (Array.isArray(list)) {
+        userReviewsMemoryCache.set(id, list);
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function persistLocalUserReviews(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const entries = Array.from(userReviewsMemoryCache.entries()).slice(-MAX_LOCAL_INTEL);
+    window.localStorage.setItem(
+      USER_REVIEWS_STORAGE_KEY,
+      JSON.stringify(Object.fromEntries(entries)),
+    );
+  } catch {
+    // Ignore quota errors
+  }
+}
 
 function parseClockMinutes(raw: string): number | null {
   const m = raw.trim().match(/^(\d{1,2})(?::(\d{2}))?\s*(AM|PM)?$/i);
@@ -178,11 +244,14 @@ function mapIntelRow(row: Record<string, unknown>): CafeIntelRecord | null {
 }
 
 export function getCachedCafeIntel(placeId: string): CafeIntelRecord | null {
+  hydrateLocalIntel();
   return intelMemoryCache.get(placeId) ?? null;
 }
 
 export async function fetchCafeIntel(placeId: string): Promise<CafeIntelRecord | null> {
-  if (!placeId || !isSupabaseConfigured || !supabase) {
+  hydrateLocalIntel();
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (!placeId || offline || !isSupabaseConfigured || !supabase) {
     return intelMemoryCache.get(placeId) ?? null;
   }
   try {
@@ -197,6 +266,7 @@ export async function fetchCafeIntel(placeId: string): Promise<CafeIntelRecord |
     const mapped = mapIntelRow(data as Record<string, unknown>);
     if (mapped) {
       intelMemoryCache.set(placeId, mapped);
+      persistLocalIntel();
     }
     return mapped;
   } catch {
@@ -207,6 +277,7 @@ export async function fetchCafeIntel(placeId: string): Promise<CafeIntelRecord |
 export async function fetchCafeIntelBatch(
   placeIds: string[],
 ): Promise<Record<string, CafeIntelRecord>> {
+  hydrateLocalIntel();
   const uniqueIds = Array.from(new Set(placeIds.filter((id) => typeof id === 'string' && id.trim())));
   const result: Record<string, CafeIntelRecord> = {};
   for (const id of uniqueIds) {
@@ -218,6 +289,7 @@ export async function fetchCafeIntelBatch(
   }
 
   const CHUNK_SIZE = 50;
+  let updated = false;
   for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
     const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
     try {
@@ -233,12 +305,14 @@ export async function fetchCafeIntelBatch(
         if (mapped) {
           intelMemoryCache.set(mapped.placeId, mapped);
           result[mapped.placeId] = mapped;
+          updated = true;
         }
       }
     } catch {
       // Keep UI responsive if Supabase batch read fails
     }
   }
+  if (updated) persistLocalIntel();
   return result;
 }
 
@@ -339,6 +413,7 @@ export async function saveCafeIntel(params: {
       sourceLabel: mergedSource,
       updatedAt: payload.updated_at,
     });
+    persistLocalIntel();
     return true;
   } catch {
     return false;
@@ -364,7 +439,10 @@ export function formatRelativeTime(isoDate: string): string {
 }
 
 export async function fetchCafeUserReviews(placeId: string): Promise<CafeUserReviewRecord[]> {
-  if (!placeId || !isSupabaseConfigured || !supabase) return [];
+  hydrateLocalUserReviews();
+  const cached = userReviewsMemoryCache.get(placeId) ?? [];
+  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
+  if (!placeId || offline || !isSupabaseConfigured || !supabase) return cached;
   try {
     const {data, error} = await supabase
       .from('cafe_user_reviews')
@@ -372,8 +450,8 @@ export async function fetchCafeUserReviews(placeId: string): Promise<CafeUserRev
       .eq('place_id', placeId)
       .order('created_at', {ascending: false})
       .limit(30);
-    if (error || !Array.isArray(data)) return [];
-    return data
+    if (error || !Array.isArray(data)) return cached;
+    const mapped = data
       .filter((r) => r && typeof r.review_id === 'string')
       .map((r) => ({
         reviewId: String(r.review_id),
@@ -384,8 +462,11 @@ export async function fetchCafeUserReviews(placeId: string): Promise<CafeUserRev
         text: typeof r.text === 'string' ? r.text : '',
         createdAt: typeof r.created_at === 'string' ? r.created_at : new Date().toISOString(),
       }));
+    userReviewsMemoryCache.set(placeId, mapped);
+    persistLocalUserReviews();
+    return mapped;
   } catch {
-    return [];
+    return cached;
   }
 }
 

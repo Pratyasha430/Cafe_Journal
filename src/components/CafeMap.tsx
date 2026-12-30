@@ -167,9 +167,9 @@ export function CafeMap({
   const onSelectCafeRef = useRef(onSelectCafe);
   onSelectCafeRef.current = onSelectCafe;
 
-  // Initialize Leaflet map with OpenStreetMap tiles
+  // Initialize Leaflet map with OpenStreetMap tiles (works offline for cached tiles & pins)
   useEffect(() => {
-    if (isOffline || mapsLoadError || !containerRef.current || mapRef.current) return;
+    if (mapsLoadError || !containerRef.current || mapRef.current) return;
 
     const initialCenter: [number, number] = searchArea
       ? [searchArea.lat, searchArea.lng]
@@ -224,7 +224,7 @@ export function CafeMap({
       markersLayerRef.current = null;
       routeLayerRef.current = null;
     };
-  }, [isOffline, mapsLoadError]);
+  }, [mapsLoadError]);
 
   // Render origin and cafe markers
   useEffect(() => {
@@ -344,7 +344,7 @@ export function CafeMap({
     }
   }, [searchArea, activeRoute, activeRouteCafeId, activeRouteDestination, activeTravelMode]);
 
-  if (isOffline || mapsLoadError) {
+  if (mapsLoadError) {
     return (
       <OfflineOrErrorMapCard
         isOffline={isOffline}
@@ -362,6 +362,12 @@ export function CafeMap({
   return (
     <div className="relative w-full h-full min-h-[340px] lg:min-h-0 rounded-2xl overflow-hidden border border-[#DFD3C3] bg-[#FFFCF8] dark:border-[#4A372B] dark:bg-[#2B1E17] journal-card-shadow">
       <div ref={containerRef} className="w-full h-full min-h-[340px] z-0" />
+
+      {isOffline && (
+        <div className="absolute top-3 right-3 z-[500] inline-flex items-center gap-1.5 rounded-full border border-[#DFCCB8] dark:border-[#4A372B] bg-[#FCF8F2]/95 dark:bg-[#2B1E17]/95 px-3 py-1 text-[11px] font-medium text-[#6E5B4F] dark:text-[#C8B6A4] shadow-sm">
+          <span>Offline map · showing cached area</span>
+        </div>
+      )}
 
       {activeInfoCafe && (
         <div

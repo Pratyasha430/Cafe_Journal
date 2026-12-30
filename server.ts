@@ -195,10 +195,26 @@ function tokenizeMeaningful(text: string): string[] {
 }
 
 function restaurantNamesMatch(candidateName: string, targetName: string): boolean {
-  const a = candidateName.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  const b = targetName.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/\bmia\s+amore\b/g, 'mio amore')
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  const a = norm(candidateName);
+  const b = norm(targetName);
   if (!a || !b) return false;
   if (a.includes(b) || b.includes(a)) return true;
+
+  // Support slash-separated aliases such as "Mia Amore/Mongini's"
+  if (targetName.includes('/')) {
+    const parts = targetName
+      .split('/')
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 3);
+    if (parts.some((p) => restaurantNamesMatch(candidateName, p))) return true;
+  }
 
   const aTokens = tokenizeMeaningful(a).filter((t) => !NAME_STOP_WORDS.has(t));
   const bTokens = tokenizeMeaningful(b).filter((t) => !NAME_STOP_WORDS.has(t));
@@ -982,15 +998,19 @@ async function fetchSwiggyRestaurantMedia(params: {
   };
 
   try {
+    const searchName = name
+      .split('/')[0]
+      .trim()
+      .replace(/\bmia\s+amore\b/gi, 'Mio Amore') || name;
     const restSearchUrl = `https://www.swiggy.com/dapi/restaurants/search/v3?lat=${encodeURIComponent(
       String(lat),
     )}&lng=${encodeURIComponent(String(lng))}&str=${encodeURIComponent(
-      name,
+      searchName,
     )}&trackingId=undefined&submitAction=ENTER&selectedPLTab=RESTAURANT`;
     const dishSearchUrl = `https://www.swiggy.com/dapi/restaurants/search/v3?lat=${encodeURIComponent(
       String(lat),
     )}&lng=${encodeURIComponent(String(lng))}&str=${encodeURIComponent(
-      name,
+      searchName,
     )}&trackingId=undefined&submitAction=ENTER&selectedPLTab=DISH`;
 
     const [restRes, dishRes] = await Promise.all([

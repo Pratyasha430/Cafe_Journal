@@ -1,7 +1,9 @@
-const SHELL_CACHE = 'cafe-journal-shell-v2';
-const FONT_CACHE = 'cafe-journal-fonts-v2';
-const IMAGE_CACHE = 'cafe-journal-images-v1';
-const MAX_IMAGE_ENTRIES = 80;
+const SHELL_CACHE = 'cafe-journal-shell-v3';
+const FONT_CACHE = 'cafe-journal-fonts-v3';
+const IMAGE_CACHE = 'cafe-journal-images-v2';
+const TILE_CACHE = 'cafe-journal-tiles-v1';
+const MAX_IMAGE_ENTRIES = 100;
+const MAX_TILE_ENTRIES = 140;
 
 const PRECACHE_URLS = [
   '/',
@@ -14,18 +16,15 @@ const PRECACHE_URLS = [
   '/apple-touch-icon.png',
 ];
 
-const BYPASS_HOSTS = [
-  'maps.googleapis.com',
-  'places.googleapis.com',
-  'routes.googleapis.com',
-  'firestore.googleapis.com',
-  'identitytoolkit.googleapis.com',
-  'securetoken.googleapis.com',
-  'firebase.googleapis.com',
-  'firebaseinstallations.googleapis.com',
-  'firebasestorage.googleapis.com',
-  'www.googleapis.com',
+const BYPASS_HOST_SUFFIXES = [
+  'clerk.accounts.dev',
+  'clerk.com',
   'accounts.google.com',
+  'supabase.co',
+  'supabase.in',
+  'nominatim.openstreetmap.org',
+  'overpass-api.de',
+  'router.project-osrm.org',
 ];
 
 function isDevOnlyPath(pathname) {
@@ -36,33 +35,40 @@ function isDevOnlyPath(pathname) {
   );
 }
 
+function isSupabasePublicMediaRequest(url) {
+  return (
+    url.hostname.endsWith('.supabase.co') &&
+    url.pathname.includes('/storage/v1/object/public/cafe-media/')
+  );
+}
+
 function isViewedCafeImageRequest(request, url) {
   if (url.origin === self.location.origin && url.pathname === '/api/place-photo-bytes') {
     return true;
   }
+  if (isSupabasePublicMediaRequest(url)) {
+    return true;
+  }
   if (
-    url.hostname === 'lh3.googleusercontent.com' ||
+    url.hostname === 'media-assets.swiggy.com' ||
+    url.hostname === 'b.zmtcdn.com' ||
+    url.hostname.endsWith('.zmtcdn.com') ||
     url.hostname.endsWith('.googleusercontent.com')
   ) {
-    return true;
-  }
-  if (url.hostname === 'places.googleapis.com' && url.pathname.endsWith('/media')) {
-    return true;
-  }
-  if (
-    url.hostname === 'firebasestorage.googleapis.com' &&
-    (request.destination === 'image' || url.pathname.includes('/o/cafes'))
-  ) {
-    return true;
+    return request.destination === 'image' || /\.(jpg|jpeg|png|webp|avif)/i.test(url.pathname);
   }
   return false;
 }
 
-async function trimImageCache(cache) {
+function isOsmTileRequest(url) {
+  return url.hostname.endsWith('tile.openstreetmap.org');
+}
+
+async function trimCache(cache, maxEntries) {
   try {
     const keys = await cache.keys();
-    if (keys.length > MAX_IMAGE_ENTRIES) {
-      const overflow = keys.length - MAX_IMAGE_ENTRIES;
+    if (keys.length > maxEntries) {
+      const overflow = keys.length - maxEntries;
       await Promise.all(keys.slice(0, overflow).map((k) => cache.delete(k)));
     }
   } catch {
@@ -70,18 +76,40 @@ async function trimImageCache(cache) {
   }
 }
 
+async function precacheShellAndAssets() {
+  const cache = await caches.open(SHELL_CACHE);
+  await Promise.allSettled(PRECACHE_URLS.map((u) => cache.add(u)));
+
+  // Also grab hashed Vite JS/CSS asset URLs referenced in the active HTML
+  // so the app works offline immediately after its first install.
+  try {
+    const res = await fetch('/index.html', {cache: 'no-store'});
+    if (res && res.ok) {
+      const html = await res.text();
+      await cache.put('/index.html', new Response(html, {headers: {'Content-Type': 'text/html; charset=utf-8'}}));
+      const assetMatches = new Set();
+      const regex = /(?:src|href)=["'](\/assets\/[^"']+\.(?:js|css))["']/g;
+      let match;
+      while ((match = regex.exec(html)) !== null) {
+        assetMatches.add(match[1]);
+      }
+      await Promise.allSettled(Array.from(assetMatches).map((u) => cache.add(u)));
+    }
+  } catch {
+    // Fallback to static PRECACHE_URLS when offline during install
+  }
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(SHELL_CACHE)
-      .then((cache) => cache.addAll(PRECACHE_URLS))
+    precacheShellAndAssets()
       .catch(() => undefined)
       .then(() => self.skipWaiting()),
   );
 });
 
 self.addEventListener('activate', (event) => {
-  const validCaches = new Set([SHELL_CACHE, FONT_CACHE, IMAGE_CACHE]);
+  const validCaches = new Set([SHELL_CACHE, FONT_CACHE, IMAGE_CACHE, TILE_CACHE]);
   event.waitUntil(
     caches
       .keys()
@@ -106,7 +134,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Safe stale-while-revalidate + offline fallback cache for previously viewed cafe photos
+  // Stale-while-revalidate + offline fallback for viewed cafe photos (Swiggy, Zomato, Supabase cafe-media)
   if (isViewedCafeImageRequest(request, url)) {
     event.respondWith(
       caches.open(IMAGE_CACHE).then((cache) =>
@@ -114,7 +142,7 @@ self.addEventListener('fetch', (event) => {
           const networkFetch = fetch(request)
             .then((res) => {
               if (res && (res.ok || res.type === 'opaque')) {
-                cache.put(request, res.clone()).then(() => trimImageCache(cache));
+                cache.put(request, res.clone()).then(() => trimCache(cache, MAX_IMAGE_ENTRIES));
               }
               return res;
             })
@@ -126,12 +154,30 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Never intercept live backend JSON APIs, Firebase, Auth, or Google Maps/Places API calls
+  // Cache only OpenStreetMap tiles the user has already viewed (respectful small cap for offline browsing)
+  if (isOsmTileRequest(url)) {
+    event.respondWith(
+      caches.open(TILE_CACHE).then((cache) =>
+        cache.match(request).then((cached) => {
+          const networkFetch = fetch(request)
+            .then((res) => {
+              if (res && (res.ok || res.type === 'opaque')) {
+                cache.put(request, res.clone()).then(() => trimCache(cache, MAX_TILE_ENTRIES));
+              }
+              return res;
+            })
+            .catch(() => cached || Response.error());
+          return cached || networkFetch;
+        }),
+      ),
+    );
+    return;
+  }
+
+  // Never intercept live backend APIs, Clerk auth, Supabase DB, or live map queries
   if (
     url.pathname.startsWith('/api/') ||
-    BYPASS_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`)) ||
-    url.hostname.endsWith('.firebaseapp.com') ||
-    url.hostname.endsWith('.firebaseio.com')
+    BYPASS_HOST_SUFFIXES.some((suffix) => url.hostname === suffix || url.hostname.endsWith(`.${suffix}`))
   ) {
     return;
   }
@@ -180,7 +226,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for core static shell files (built JS/CSS bundles, manifest, icons, SVGs)
+  // Cache-first for hashed static shell bundles, icons, manifest
   event.respondWith(
     caches.open(SHELL_CACHE).then((cache) =>
       cache.match(request).then((cached) => {

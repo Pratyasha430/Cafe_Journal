@@ -27,7 +27,6 @@ import {
   Share2,
   Sparkles,
   Star,
-  Trash2,
   Users,
   UtensilsCrossed,
   Volume1,
@@ -59,18 +58,13 @@ import {
   markPlacePhotoLoadedForId,
   notifyPlacesPhotoLoadError,
 } from '../lib/placePhotos';
-import {buildDirectionsUrl, fetchServerPlaceReviews} from '../lib/places';
+import {buildDirectionsUrl, buildGoogleMapsReviewUrl} from '../lib/places';
 import {
-  addCafeUserReview,
   buildUniformWeekdayDescriptions,
   computeIsOpenNowFromWeekdays,
-  deleteCafeUserReview,
   fetchCafeIntel,
-  fetchCafeUserReviews,
-  formatRelativeTime,
   saveCafeIntel,
   type CafeIntelRecord,
-  type CafeUserReviewRecord,
 } from '../lib/cafeIntel';
 import {useAppAuth} from './AuthProvider';
 import {formatDistance} from '../lib/ranking';
@@ -87,7 +81,6 @@ import type {
   AmbienceGroupTag,
   CafeMenuState,
   CafeOwnerData,
-  CafeReview,
   CafeRouteMap,
   FavouriteRecord,
   LiveCafe,
@@ -657,17 +650,7 @@ export function CafeDetailDrawer({
   const [snapshotSaved, setSnapshotSaved] = useState(false);
   const [failedPhotoKeys, setFailedPhotoKeys] = useState<string[]>([]);
   const [unlockedPhotoCount, setUnlockedPhotoCount] = useState(1);
-  const [serverReviews, setServerReviews] = useState<CafeReview[]>([]);
-  const [loadingServerReviews, setLoadingServerReviews] = useState(false);
-  const [checkedServerReviewsForId, setCheckedServerReviewsForId] = useState('');
   const [cachedIntel, setCachedIntel] = useState<CafeIntelRecord | null>(null);
-  const [userReviews, setUserReviews] = useState<CafeUserReviewRecord[]>([]);
-  const [loadingCommunityData, setLoadingCommunityData] = useState(false);
-  const [reviewFormOpen, setReviewFormOpen] = useState(false);
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewText, setReviewText] = useState('');
-  const [reviewSaving, setReviewSaving] = useState(false);
-  const [reviewError, setReviewError] = useState('');
   const [hoursEditorOpen, setHoursEditorOpen] = useState(false);
   const [hoursOpenInput, setHoursOpenInput] = useState('10:00');
   const [hoursCloseInput, setHoursCloseInput] = useState('22:00');
@@ -717,17 +700,7 @@ export function CafeDetailDrawer({
     setSnapshotSaved(false);
     setFailedPhotoKeys([]);
     setUnlockedPhotoCount(1);
-    setServerReviews([]);
-    setLoadingServerReviews(false);
-    setCheckedServerReviewsForId('');
     setCachedIntel(null);
-    setUserReviews([]);
-    setLoadingCommunityData(false);
-    setReviewFormOpen(false);
-    setReviewRating(5);
-    setReviewText('');
-    setReviewSaving(false);
-    setReviewError('');
     setHoursEditorOpen(false);
     setHoursOpenInput('10:00');
     setHoursCloseInput('22:00');
@@ -871,58 +844,6 @@ export function CafeDetailDrawer({
     return () => window.clearTimeout(timer);
   }, [unlockedPhotoCount, galleryPhotos.length]);
 
-  const existingCafeReviewsCount = ranked?.cafe.reviews?.length ?? 0;
-  const userRatingCountForReviews = ranked?.cafe.userRatingCount ?? 0;
-
-  useEffect(() => {
-    if (!cafeId || !ranked || isOffline) return;
-    if (existingCafeReviewsCount > 0) return;
-    if (loadingExtras) return;
-    if (checkedServerReviewsForId === cafeId) return;
-
-    const controller = new AbortController();
-    setCheckedServerReviewsForId(cafeId);
-    setLoadingServerReviews(true);
-
-    void fetchServerPlaceReviews(cafeId, controller.signal, {
-      name: ranked.cafe.displayName,
-      address: ranked.cafe.formattedAddress,
-      lat: ranked.cafe.location.lat,
-      lng: ranked.cafe.location.lng,
-    })
-      .then((reviews) => {
-        if (!controller.signal.aborted && reviews.length > 0) {
-          setServerReviews(reviews);
-          void saveCafeIntel({
-            placeId: cafeId,
-            cafeName: ranked.cafe.displayName,
-            reviews,
-            rating: ranked.cafe.rating,
-            userRatingCount: ranked.cafe.userRatingCount,
-            weekdayDescriptions: ranked.cafe.weekdayDescriptions,
-            sourceLabel: 'zomato',
-          });
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoadingServerReviews(false);
-        }
-      });
-
-    return () => {
-      controller.abort();
-    };
-  }, [
-    cafeId,
-    ranked,
-    isOffline,
-    existingCafeReviewsCount,
-    loadingExtras,
-    userRatingCountForReviews,
-    checkedServerReviewsForId,
-  ]);
-
   const groupedWebMenu = useMemo(() => {
     if (!menuState || !menuState.items || menuState.items.length === 0) return [];
     const groups: Record<string, MenuItem[]> = {};
@@ -956,18 +877,13 @@ export function CafeDetailDrawer({
   useEffect(() => {
     if (!cafeId) return;
     let active = true;
-    setLoadingCommunityData(!isOffline);
-    void Promise.all([fetchCafeIntel(cafeId), fetchCafeUserReviews(cafeId)])
-      .then(([intel, uReviews]) => {
+    void fetchCafeIntel(cafeId)
+      .then((intel) => {
         if (!active) return;
         if (intel) setCachedIntel(intel);
-        setUserReviews(uReviews);
       })
       .catch(() => {
         // Keep drawer responsive if optional Supabase read fails
-      })
-      .finally(() => {
-        if (active) setLoadingCommunityData(false);
       });
     return () => {
       active = false;
@@ -1434,15 +1350,6 @@ export function CafeDetailDrawer({
                   ))}
                 </div>
               )
-            ) : loadingExtras ? (
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2" aria-label="Loading venue photos">
-                {[0, 1, 2].map((slot) => (
-                  <div
-                    key={slot}
-                    className="rounded-xl border border-[#DFD3C3] dark:border-[#4A372B] bg-[#EFE3D1] dark:bg-[#221812] aspect-[4/3] animate-pulse"
-                  />
-                ))}
-              </div>
             ) : null}
             <div className="rounded-xl overflow-hidden border border-[#DFD3C3] dark:border-[#4A372B] bg-[#F2E9DB] dark:bg-[#221812] aspect-[16/10] w-full">
               <iframe
@@ -1539,306 +1446,39 @@ export function CafeDetailDrawer({
             </div>
           </section>
 
-          {/* People's real reviews (Cafe Journal community reviews + cached/live reviews) */}
-          {(() => {
-            const externalReviews =
-              cafe.reviews && cafe.reviews.length > 0
-                ? cafe.reviews
-                : serverReviews.length > 0
-                  ? serverReviews
-                  : cachedIntel?.reviews ?? [];
-            const totalReviewsCount = userReviews.length + externalReviews.length;
-            const isLoadingReviews =
-              (loadingExtras || loadingServerReviews || loadingCommunityData) &&
-              totalReviewsCount === 0;
-
-            const handleSubmitReview = async (e: React.FormEvent) => {
-              e.preventDefault();
-              if (!isSignedIn || !currentUser) {
-                onRequireAuth?.();
-                return;
-              }
-              setReviewError('');
-              setReviewSaving(true);
-              try {
-                const created = await addCafeUserReview({
-                  placeId: cafe.id,
-                  authorName:
-                    currentUser.displayName ||
-                    (currentUser.email ? currentUser.email.split('@')[0] : 'Journal member'),
-                  rating: reviewRating,
-                  text: reviewText,
-                });
-                setUserReviews((prev) => [created, ...prev]);
-                setReviewText('');
-                setReviewRating(5);
-                setReviewFormOpen(false);
-                onShareToast?.('Review saved to Cafe Journal!');
-              } catch (err) {
-                setReviewError(err instanceof Error ? err.message : 'Could not post review.');
-              } finally {
-                setReviewSaving(false);
-              }
-            };
-
-            const handleDeleteReview = async (reviewId: string) => {
-              try {
-                await deleteCafeUserReview(reviewId);
-                setUserReviews((prev) => prev.filter((r) => r.reviewId !== reviewId));
-                onShareToast?.('Review deleted.');
-              } catch (err) {
-                onShareToast?.(err instanceof Error ? err.message : 'Could not delete review.');
-              }
-            };
-
-            return (
-              <section className={`${CARD_CLASS} space-y-3`} aria-label="People's real reviews">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <MessageSquareQuote
-                      className="w-4 h-4 text-[#A85538] dark:text-[#C86D4D] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <h3 className="font-display text-base font-semibold text-[#332118] dark:text-[#F2E9DB]">
-                      People&apos;s real reviews
-                    </h3>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {(cafe.userRatingCount > 0 || (cachedIntel?.userRatingCount ?? 0) > 0) && (
-                      <span className="text-[11px] font-medium px-2.5 py-0.5 rounded-full bg-[#F4ECE1] dark:bg-[#221812] border border-[#E2D5C5] dark:border-[#4A372B] text-[#6E5B4F] dark:text-[#C8B6A4] tabular-nums">
-                        {Math.max(cafe.userRatingCount, cachedIntel?.userRatingCount ?? 0).toLocaleString()} ratings
-                      </span>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!isSignedIn) {
-                          onRequireAuth?.();
-                          return;
-                        }
-                        setReviewError('');
-                        setReviewFormOpen((open) => !open);
-                      }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#332118] dark:bg-[#C86D4D] text-[#FFFCF8] text-[11px] font-medium hover:bg-[#241610] dark:hover:bg-[#B25C3E] transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" aria-hidden="true" />
-                      {reviewFormOpen ? 'Cancel' : 'Write review'}
-                    </button>
-                  </div>
-                </div>
-
-                {reviewFormOpen && (
-                  <form
-                    onSubmit={(e) => void handleSubmitReview(e)}
-                    className="rounded-xl bg-[#FAF5ED] dark:bg-[#221812] border border-[#DFD3C3] dark:border-[#4A372B] p-3.5 space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[#332118] dark:text-[#F2E9DB]">
-                        Your rating
-                      </span>
-                      <div className="flex items-center gap-1" role="radiogroup" aria-label="Review star rating">
-                        {[1, 2, 3, 4, 5].map((star) => (
-                          <button
-                            key={star}
-                            type="button"
-                            onClick={() => setReviewRating(star)}
-                            aria-label={`${star} star${star > 1 ? 's' : ''}`}
-                            className="p-0.5 cursor-pointer text-[#A85538] dark:text-[#E08E6D]"
-                          >
-                            <Star
-                              className={`w-4 h-4 ${star <= reviewRating ? 'fill-current' : 'opacity-30'}`}
-                              aria-hidden="true"
-                            />
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <textarea
-                      value={reviewText}
-                      onChange={(e) => setReviewText(e.target.value)}
-                      rows={3}
-                      maxLength={1000}
-                      placeholder="How was the coffee, food, seating, or vibe?"
-                      className="w-full rounded-xl border border-[#DFD3C3] dark:border-[#4A372B] bg-[#FFFCF8] dark:bg-[#2B1E17] px-3 py-2 text-xs text-[#332118] dark:text-[#F2E9DB] placeholder:text-[#9A8474] focus:outline-none focus:ring-2 focus:ring-[#A85538]/40 resize-none"
-                    />
-                    {reviewError && (
-                      <p className="text-[11px] text-[#9E3A20] dark:text-[#F2A08A]">{reviewError}</p>
-                    )}
-                    <div className="flex justify-end">
-                      <button
-                        type="submit"
-                        disabled={reviewSaving || reviewText.trim().length < 2}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-[#A85538] dark:bg-[#C86D4D] text-[#FFFCF8] text-xs font-medium disabled:opacity-50 cursor-pointer"
-                      >
-                        {reviewSaving && <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />}
-                        Post review
-                      </button>
-                    </div>
-                  </form>
+          {/* Google Maps customer reviews link */}
+          <section className={`${CARD_CLASS} flex flex-wrap items-center justify-between gap-3`} aria-label="Customer reviews">
+            <div className="flex items-center gap-2 min-w-0">
+              <MessageSquareQuote
+                className="w-4 h-4 text-[#A85538] dark:text-[#C86D4D] shrink-0"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <h3 className="font-display text-base font-semibold text-[#332118] dark:text-[#F2E9DB]">
+                  Customer reviews
+                </h3>
+                {(cafe.userRatingCount > 0 || (cachedIntel?.userRatingCount ?? 0) > 0) && (
+                  <p className="text-xs text-[#6E5B4F] dark:text-[#C8B6A4] tabular-nums">
+                    {cafe.rating !== null
+                      ? `${cafe.rating.toFixed(1)} · `
+                      : cachedIntel?.rating !== null && cachedIntel?.rating !== undefined
+                        ? `${cachedIntel.rating.toFixed(1)} · `
+                        : ''}
+                    {Math.max(cafe.userRatingCount, cachedIntel?.userRatingCount ?? 0).toLocaleString()} ratings
+                  </p>
                 )}
-
-                {isLoadingReviews ? (
-                  <div className="space-y-2.5" aria-label="Loading visitor reviews">
-                    {[0, 1].map((slot) => (
-                      <div
-                        key={slot}
-                        className="rounded-xl bg-[#FAF5ED] dark:bg-[#221812] border border-[#DFD3C3] dark:border-[#4A372B] p-3 space-y-2 animate-pulse"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="h-3.5 w-28 rounded bg-[#E7DAC8] dark:bg-[#3A291F]" />
-                          <div className="h-3 w-20 rounded bg-[#E7DAC8] dark:bg-[#3A291F]" />
-                        </div>
-                        <div className="h-3 w-full rounded bg-[#EFE3D1] dark:bg-[#32241C]" />
-                        <div className="h-3 w-4/5 rounded bg-[#EFE3D1] dark:bg-[#32241C]" />
-                      </div>
-                    ))}
-                  </div>
-                ) : totalReviewsCount > 0 ? (
-                  <>
-                    <ul className="space-y-2.5">
-                      {userReviews.map((rev) => (
-                        <li
-                          key={rev.reviewId}
-                          className="rounded-xl bg-[#FAF5ED] dark:bg-[#221812] border border-[#D8C7B2] dark:border-[#5D4334] p-3.5 space-y-1.5"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex items-center gap-1.5 min-w-0">
-                              <span className="font-semibold text-[#332118] dark:text-[#F2E9DB] truncate">
-                                {rev.authorName}
-                              </span>
-                              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-[#4F6F52]/15 text-[#4F6F52] dark:text-[#98C49C] shrink-0">
-                                Journal
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2 shrink-0">
-                              <span
-                                className="inline-flex items-center gap-0.5 text-[#A85538] dark:text-[#E08E6D]"
-                                aria-label={`Rated ${rev.rating} out of 5`}
-                              >
-                                {[1, 2, 3, 4, 5].map((starIndex) => (
-                                  <Star
-                                    key={starIndex}
-                                    className={`w-3 h-3 ${
-                                      starIndex <= Math.round(rev.rating) ? 'fill-current' : 'opacity-30'
-                                    }`}
-                                    aria-hidden="true"
-                                  />
-                                ))}
-                              </span>
-                              <span className="text-[11px] text-[#6E5B4F] dark:text-[#C8B6A4] tabular-nums">
-                                {formatRelativeTime(rev.createdAt)}
-                              </span>
-                              {currentUser?.uid === rev.userId && (
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteReview(rev.reviewId)}
-                                  aria-label="Delete your review"
-                                  className="text-[#9E3A20]/80 hover:text-[#9E3A20] cursor-pointer p-0.5"
-                                >
-                                  <Trash2 className="w-3 h-3" aria-hidden="true" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          <p className="text-xs sm:text-[13px] text-[#332118] dark:text-[#E5D7C6] leading-relaxed">
-                            {rev.text}
-                          </p>
-                        </li>
-                      ))}
-
-                      {externalReviews.map((rev, idx) => (
-                        <li
-                          key={`${rev.authorName}-${idx}`}
-                          className="rounded-xl bg-[#FAF5ED] dark:bg-[#221812] border border-[#DFD3C3] dark:border-[#4A372B] p-3.5 space-y-1.5"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            {rev.authorUri ? (
-                              <a
-                                href={rev.authorUri}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="font-semibold text-[#332118] dark:text-[#F2E9DB] hover:underline truncate"
-                              >
-                                {rev.authorName}
-                              </a>
-                            ) : (
-                              <span className="font-semibold text-[#332118] dark:text-[#F2E9DB] truncate">
-                                {rev.authorName}
-                              </span>
-                            )}
-                            <div className="flex items-center gap-2 shrink-0">
-                              {rev.rating !== null && (
-                                <span
-                                  className="inline-flex items-center gap-0.5 text-[#A85538] dark:text-[#E08E6D]"
-                                  aria-label={`Rated ${rev.rating} out of 5`}
-                                >
-                                  {[1, 2, 3, 4, 5].map((starIndex) => (
-                                    <Star
-                                      key={starIndex}
-                                      className={`w-3 h-3 ${
-                                        starIndex <= Math.round(rev.rating ?? 0)
-                                          ? 'fill-current'
-                                          : 'opacity-30'
-                                      }`}
-                                      aria-hidden="true"
-                                    />
-                                  ))}
-                                </span>
-                              )}
-                              {rev.relativeTime && (
-                                <span className="text-[11px] text-[#6E5B4F] dark:text-[#C8B6A4] tabular-nums">
-                                  {rev.relativeTime}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          {rev.text ? (
-                            <p className="text-xs sm:text-[13px] text-[#332118] dark:text-[#E5D7C6] leading-relaxed">
-                              {rev.text}
-                            </p>
-                          ) : rev.rating !== null ? (
-                            <p className="text-xs italic text-[#6E5B4F] dark:text-[#C8B6A4]">
-                              Rated {rev.rating}/5 without a written comment.
-                            </p>
-                          ) : null}
-                        </li>
-                      ))}
-                    </ul>
-                    <div className="flex items-center justify-end gap-3 pt-0.5">
-                      <a
-                        href={`https://www.google.com/search?q=${encodeURIComponent(`"${cafe.displayName}" ${extractCityLocalityHint(cafe.formattedAddress)} reviews zomato google`)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[#A85538] dark:text-[#E08E6D] hover:underline"
-                      >
-                        Read more reviews online
-                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                      </a>
-                    </div>
-                  </>
-                ) : (
-                  <div className="rounded-xl bg-[#FAF5ED] dark:bg-[#221812] border border-[#DFD3C3] dark:border-[#4A372B] p-3.5 flex flex-wrap items-center justify-between gap-2.5 text-xs">
-                    <p className="text-[#6E5B4F] dark:text-[#C8B6A4]">
-                      {isOffline
-                        ? 'Reviews need an internet connection to load.'
-                        : 'No written reviews saved yet — be the first to share your experience!'}
-                    </p>
-                    <div className="flex items-center gap-2 shrink-0">
-                      <a
-                        href={`https://www.google.com/search?q=${encodeURIComponent(`"${cafe.displayName}" ${extractCityLocalityHint(cafe.formattedAddress)} reviews zomato google`)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 font-medium text-[#A85538] dark:text-[#E08E6D] hover:underline"
-                      >
-                        Search reviews
-                        <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                      </a>
-                    </div>
-                  </div>
-                )}
-              </section>
-            );
-          })()}
+              </div>
+            </div>
+            <a
+              href={buildGoogleMapsReviewUrl(cafe)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[40px] text-sm font-medium rounded-full bg-[#A85538] dark:bg-[#C86D4D] text-[#FFFCF8] hover:bg-[#8F442B] dark:hover:bg-[#B25C3E] transition-colors shrink-0"
+            >
+              Read Customer Reviews on Google Maps
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
+          </section>
 
           {/* Card 3: Distance and travel time (always shows Walk, Bike, Car with realistic cycling estimate) */}
           <section className={`${CARD_CLASS} space-y-3`}>

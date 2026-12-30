@@ -90,6 +90,32 @@ export function buildDirectionsUrl(cafe: LiveCafe): string {
   return `https://www.openstreetmap.org/?mlat=${cafe.location.lat}&mlon=${cafe.location.lng}#map=17/${cafe.location.lat}/${cafe.location.lng}`;
 }
 
+export function buildGoogleMapsReviewUrl(cafe: LiveCafe): string {
+  const existing = (cafe.googleMapsURI || '').trim();
+  if (
+    existing &&
+    /^https:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl)\/.+/i.test(
+      existing,
+    ) &&
+    !/\/maps\/?$/i.test(existing)
+  ) {
+    return existing;
+  }
+
+  const cleanName = cafe.displayName
+    .replace(/\s*\/\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const rawAddr = (cafe.formattedAddress || '').trim();
+  const hasRealAddress =
+    rawAddr.length > 0 &&
+    !/address\s+(not\s+listed|unavailable)/i.test(rawAddr);
+  const coords = `${cafe.location.lat.toFixed(5)},${cafe.location.lng.toFixed(5)}`;
+  const query = hasRealAddress ? `${cleanName} ${rawAddr}` : `${cleanName} ${coords}`;
+
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query.trim())}`;
+}
+
 const SESSION_PROFILE_KEY = 'cafe_finder_session_profiles_v1';
 const SESSION_QUERY_KEY = 'cafe_finder_session_queries_v1';
 const SESSION_TTL_MS = 20 * 60 * 1000;
